@@ -3,7 +3,8 @@
 
 use chrono::{Days, NaiveDateTime, NaiveTime, TimeDelta};
 
-use crate::meeting::Schedule;
+use crate::dismissed::Dismissed;
+use crate::meeting::{Entry, Schedule};
 
 /// Goes in front of the line in the tmux status bar.
 pub const ICON: &str = "󰃰";
@@ -17,7 +18,8 @@ pub enum State {
     Idle,
     /// The next meeting, a minute or more away.
     Upcoming,
-    /// The next meeting starts within the minute.
+    /// The next meeting starts within the minute, or one with no duration
+    /// falls in this minute.
     Starting,
     /// A meeting is on.
     Underway,
@@ -73,19 +75,23 @@ impl Status {
 ///
 /// ```text
 /// standup in 12m            Upcoming
-/// standup now               Starting
+/// standup in 1m             Starting: the last minute
+/// report due now            Starting: no duration, the minute it starts
 /// design review · 20m left  Underway
 /// ```
 ///
 /// With `within`, the next meeting only counts once it starts within that
-/// long; a meeting under way always counts.
-pub fn get(schedule: &Schedule, now: NaiveDateTime, within: Option<TimeDelta>) -> Status {
+/// long; a meeting under way always counts, unless it was dismissed.
+pub fn get(
+    schedule: &Schedule,
+    now: NaiveDateTime,
+    within: Option<TimeDelta>,
+    dismissed: &Dismissed,
+) -> Status {
     let (from, to) = window(now);
     let entries = schedule.between(from, to);
 
-    // The meeting under way that started last wins: when one runs over into
-    // the next, the newer one is where you should be.
-    if let Some(current) = entries.iter().rev().find(|e| e.is_underway(now)) {
+    if let Some(current) = underway(&entries, now, dismissed) {
         return Status {
             text: format!("{} · {} left", current.title, minutes(current.end() - now)),
             state: State::Underway,
@@ -95,42 +101,70 @@ pub fn get(schedule: &Schedule, now: NaiveDateTime, within: Option<TimeDelta>) -
     let within = within.filter(|w| *w > TimeDelta::zero());
     for e in &entries {
         let until = e.start - now;
-        if until < TimeDelta::zero() {
-            continue; // under way, but with no duration
+        if until <= TimeDelta::zero() {
+            // One with no duration is on for the minute it starts in, which
+            // [`window`] reaches back for. One with a duration that started
+            // was dismissed, or it would have shown above.
+            if !e.has_duration() && until > -TimeDelta::minutes(1) {
+                return Status {
+                    text: format!("{} now", e.title),
+                    state: State::Starting,
+                };
+            }
+
+            continue;
         }
+
         if let Some(within) = within
             && until > within
         {
             return Status::default();
         }
-        // An entry with no duration drops out once it starts, so "now" covers
-        // the last minute before it.
-        if until < TimeDelta::minutes(1) {
-            return Status {
-                text: format!("{} now", e.title),
-                state: State::Starting,
-            };
-        }
+
+        // The count rounds up, so it reads 1m all through the last minute,
+        // and the colour says go.
+        let state = match until <= TimeDelta::minutes(1) {
+            true => State::Starting,
+            false => State::Upcoming,
+        };
+
         return Status {
             text: format!("{} in {}", e.title, minutes(until)),
-            state: State::Upcoming,
+            state,
         };
     }
+
     Status::default()
 }
 
-/// The time range [`get`] looks at: from now to the end of the day.
-pub fn window(now: NaiveDateTime) -> (NaiveDateTime, NaiveDateTime) {
-    let midnight = (now.date() + Days::new(1)).and_time(NaiveTime::MIN);
-    (now, midnight)
+/// The meeting under way that the bar shows, from `entries` sorted by start.
+/// The one that started last wins: when one runs over into the next, the
+/// newer one is where you should be. Dismissed ones are passed over.
+pub fn underway<'a>(
+    entries: &'a [Entry],
+    now: NaiveDateTime,
+    dismissed: &Dismissed,
+) -> Option<&'a Entry> {
+    entries
+        .iter()
+        .rev()
+        .find(|e| e.is_underway(now) && !dismissed.contains(e))
 }
 
-/// Formats `d` rounded up to the minute, so the count reaches "now" exactly
-/// when the meeting starts: 12m, 1h, 1h05m.
+/// The time range [`get`] looks at: from a minute ago, for an entry with no
+/// duration that started this minute, to the end of the day.
+pub fn window(now: NaiveDateTime) -> (NaiveDateTime, NaiveDateTime) {
+    let midnight = (now.date() + Days::new(1)).and_time(NaiveTime::MIN);
+    (now - TimeDelta::minutes(1), midnight)
+}
+
+/// Formats `d` rounded up to the minute, so the count reaches 1m in the
+/// last minute before the meeting starts: 12m, 1h, 1h05m.
 fn minutes(d: TimeDelta) -> String {
     const MINUTE: i64 = 60_000_000_000;
     let nanos = d.num_nanoseconds().unwrap_or(i64::MAX);
     let total = nanos.saturating_add(MINUTE - 1) / MINUTE;
+
     match (total / 60, total % 60) {
         (0, m) => format!("{m}m"),
         (h, 0) => format!("{h}h"),
@@ -191,16 +225,23 @@ mod tests {
             (at(8, 54, 30), "standup in 1h06m", Upcoming),
             (at(9, 0, 0), "standup in 1h", Upcoming),
             (at(9, 48, 0), "standup in 12m", Upcoming),
-            (at(9, 59, 1), "standup now", Starting),
+            (at(9, 59, 0), "standup in 1m", Starting),
+            (at(9, 59, 59), "standup in 1m", Starting),
             (at(10, 0, 0), "standup · 15m left", Underway),
             (at(10, 14, 30), "design review · 56m left", Underway), // overlap: the newer one wins
             (at(11, 30, 0), "deadline in 5h30m", Upcoming),
-            (at(16, 59, 30), "deadline now", Starting),
-            (at(17, 0, 1), "", Idle),  // nothing left today
+            (at(16, 59, 30), "deadline in 1m", Starting),
+            (at(17, 0, 0), "deadline now", Starting),
+            (at(17, 0, 59), "deadline now", Starting),
+            (at(17, 1, 0), "", Idle),  // nothing left today
             (at(23, 59, 0), "", Idle), // tomorrow's standup isn't shown
         ];
         for (now, text, state) in cases {
-            assert_eq!(get(&s, now, None), status(text, state), "{now}");
+            assert_eq!(
+                get(&s, now, None, &Dismissed::default()),
+                status(text, state),
+                "{now}"
+            );
         }
     }
 
@@ -249,13 +290,17 @@ mod tests {
             (at(9, 49, 0), ""),               // 11m away: hidden
             (at(9, 49, 30), ""),              // 10m30s away: still hidden
             (at(9, 50, 0), "standup in 10m"), // exactly 10m: shown
-            (at(9, 59, 30), "standup now"),
+            (at(9, 59, 30), "standup in 1m"),
             (at(10, 15, 0), "standup · 15m left"), // under way: always shown, even with the deadline 15m off
             (at(10, 20, 0), "standup · 10m left"),
             (at(10, 30, 0), "deadline now"),
         ];
         for (now, want) in cases {
-            assert_eq!(get(&s, now, within).text, want, "{now}");
+            assert_eq!(
+                get(&s, now, within, &Dismissed::default()).text,
+                want,
+                "{now}"
+            );
         }
     }
 }

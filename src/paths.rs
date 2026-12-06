@@ -1,5 +1,7 @@
-//! Where meet keeps its files: all of them in its data directory,
-//! `$XDG_DATA_HOME/meet`. It follows XDG on every platform, macOS included.
+//! Where meet keeps its files: the meetings in its data directory,
+//! `$XDG_DATA_HOME/meet`, and what only the status bar needs in its state
+//! directory, `$XDG_STATE_HOME/meet`. It follows XDG on every platform,
+//! macOS included.
 
 use std::env;
 use std::path::PathBuf;
@@ -18,6 +20,14 @@ pub fn meetings() -> Result<PathBuf, NoHomeDir> {
     Ok(xdg("XDG_DATA_HOME", &[".local", "share"])?
         .join(APP)
         .join("meetings"))
+}
+
+/// The file of meetings dismissed from the status bar:
+/// `$XDG_STATE_HOME/meet/dismissed`, or `~/.local/state/meet/dismissed`.
+pub fn dismissed() -> Result<PathBuf, NoHomeDir> {
+    Ok(xdg("XDG_STATE_HOME", &[".local", "state"])?
+        .join(APP)
+        .join("dismissed"))
 }
 
 /// `$var` when it is an absolute path, as the XDG spec requires, and

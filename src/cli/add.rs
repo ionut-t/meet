@@ -91,7 +91,7 @@ mod tests {
     use std::fs;
 
     use super::super::status;
-    use super::super::tests::{at, test_store};
+    use super::super::tests::{at, no_dismissed, test_store};
     use super::*;
 
     fn args(every: Option<&str>, words: &str) -> Args {
@@ -129,7 +129,7 @@ mod tests {
 
         // It shows up straight away (the 8th is a Tuesday).
         let mut out = Vec::new();
-        status::run(&mut out, &f, at(9, 48), false, None).unwrap();
+        status::run(&mut out, &f, &no_dismissed(), at(9, 48), false, None).unwrap();
         assert_eq!(String::from_utf8(out).unwrap(), "standup in 2m\n");
     }
 

@@ -1,4 +1,5 @@
 mod cli;
+mod dismissed;
 mod meeting;
 mod paths;
 mod status;
