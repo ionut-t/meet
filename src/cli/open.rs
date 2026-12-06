@@ -146,7 +146,8 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
-    use super::super::{status, tests::at, tests::test_store};
+    use super::super::status;
+    use super::super::tests::{at, no_dismissed, test_store};
     use super::*;
 
     #[test]
@@ -207,7 +208,7 @@ mod tests {
 
         // Status shows the standup once, not twice.
         let mut out = Vec::new();
-        status::run(&mut out, &f, at(9, 50), false, None).unwrap();
+        status::run(&mut out, &f, &no_dismissed(), at(9, 50), false, None).unwrap();
         assert_eq!(String::from_utf8(out).unwrap(), "standup in 10m\n");
     }
 

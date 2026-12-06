@@ -1,6 +1,7 @@
 //! meet's command line.
 
 mod add;
+mod dismiss;
 mod open;
 mod status;
 
@@ -32,6 +33,7 @@ pub struct Cli {
 #[derive(Subcommand)]
 enum Command {
     Add(add::Args),
+    Dismiss(dismiss::Args),
     Open(open::Args),
     Status(status::Args),
 }
@@ -58,6 +60,10 @@ pub enum Error {
     NoMatch(String),
     #[error("nothing on now or later today: name one, e.g. meet open standup")]
     NothingLeft,
+    #[error("no meeting under way: only one that has started can be dismissed")]
+    NothingUnderway,
+    #[error("no dismissed meeting under way to show again")]
+    NothingDismissed,
 }
 
 fn join_lines(errors: &[FileError]) -> String {
@@ -89,13 +95,23 @@ pub fn run() -> Result<(), Error> {
 
     match cli.command {
         Command::Add(args) => add::run(&mut stdout, &store, &args, now),
+        Command::Dismiss(args) => dismiss::run(&store, &paths::dismissed()?, now, args.undo),
         Command::Open(args) => open::run(&store, &args.words, now, open::in_editor),
-        Command::Status(args) => status::run(&mut stdout, &store, now, args.tmux, args.within),
+        Command::Status(args) => status::run(
+            &mut stdout,
+            &store,
+            &paths::dismissed()?,
+            now,
+            args.tmux,
+            args.within,
+        ),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use chrono::{NaiveDate, NaiveDateTime};
     use clap::CommandFactory;
     use tempfile::TempDir;
@@ -115,6 +131,11 @@ mod tests {
             .unwrap()
             .and_hms_opt(hour, minute, 0)
             .unwrap()
+    }
+
+    /// A dismissed file that doesn't exist: nothing is dismissed.
+    pub(super) fn no_dismissed() -> PathBuf {
+        PathBuf::from("/nonexistent/meet/dismissed")
     }
 
     /// A store in a temporary directory, holding these recurring meetings,

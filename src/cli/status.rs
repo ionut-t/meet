@@ -1,8 +1,10 @@
 use std::io::Write;
+use std::path::Path;
 
 use chrono::{NaiveDateTime, TimeDelta};
 
 use super::Error;
+use crate::dismissed::Dismissed;
 use crate::status::{self, Status};
 use crate::store::Store;
 
@@ -11,7 +13,8 @@ Print the meeting under way, or the next one today, on one line.
 Prints nothing when there's neither.
 
 With --within, the next meeting only shows once it's that close; a meeting
-under way always shows. For the tmux status bar:
+under way always shows, until you hide it with meet dismiss. For the tmux
+status bar:
 
   set -g status-right '#(meet status --tmux --within 10m)'";
 
@@ -36,6 +39,7 @@ fn parse_within(s: &str) -> Result<TimeDelta, String> {
 pub fn run(
     w: &mut impl Write,
     store: &impl Store,
+    dismissed: &Path,
     now: NaiveDateTime,
     tmux: bool,
     within: Option<TimeDelta>,
@@ -51,8 +55,12 @@ pub fn run(
         return Ok(());
     }
 
+    // At worst an unreadable file shows a dismissed meeting again, which
+    // you'll see; failing would blank the bar instead.
+    let dismissed = Dismissed::load(dismissed).unwrap_or_default();
+
     // Without --tmux, print what did parse and then report the bad lines.
-    let st = status::get(&schedule, now, within);
+    let st = status::get(&schedule, now, within, &dismissed);
     let line = if tmux { st.tmux() } else { st.text };
     if !line.is_empty() {
         writeln!(w, "{line}")?;
@@ -67,7 +75,7 @@ pub fn run(
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{at, test_store};
+    use super::super::tests::{at, no_dismissed, test_store};
     use super::*;
     use crate::meeting::Entry;
     use crate::status::ICON;
@@ -79,7 +87,7 @@ mod tests {
         within: Option<TimeDelta>,
     ) -> (String, Result<(), Error>) {
         let mut out = Vec::new();
-        let result = run(&mut out, store, now, tmux, within);
+        let result = run(&mut out, store, &no_dismissed(), now, tmux, within);
         (String::from_utf8(out).unwrap(), result)
     }
 
