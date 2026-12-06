@@ -27,7 +27,8 @@ jobs:
           && !startsWith(github.head_ref, 'chore/')
           && !startsWith(github.head_ref, 'docs/')
           && !startsWith(github.head_ref, 'build/'))
-        || (github.event.action == 'labeled' && github.event.label.name == 'bark: review')
+        || (github.event.action == 'labeled'
+          && (github.event.label.name == 'bark: review' || github.event.label.name == 'bark: full review'))
       )
     runs-on: ubuntu-latest
     permissions:
