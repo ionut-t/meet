@@ -1,0 +1,22 @@
+[package]
+name = "meet"
+version = "0.1.0"
+edition = "2024"
+authors = ["Ionut Traistaru"]
+description = "A CLI tool for managing meetings"
+repository = "https://github.com/ionut-t/meet"
+license = "MIT"
+keywords = ["tmux", "cli", "terminal"]
+categories = ["command-line-utilities"]
+readme = "README.md"
+
+[dependencies]
+chrono = { version = "0.4.45", features = ["serde"] }
+clap = { version = "4.6.10", features = ["derive"] }
+dirs = "7.0.0"
+humantime = "2"
+thiserror = "2.0.21"
+yaml_serde = "0.10"
+
+[dev-dependencies]
+tempfile = "3"
