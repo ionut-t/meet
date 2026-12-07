@@ -53,7 +53,13 @@ pub fn parse_add<S: AsRef<str>>(args: &[S], now: NaiveDateTime) -> Result<Entry,
     })
 }
 
-fn resolve_day(word: &str, time: NaiveTime, now: NaiveDateTime) -> Result<NaiveDate, ParseError> {
+/// Reads a day word the way `meet add` does: today, tomorrow, a weekday
+/// (the next one, today only if `time` hasn't passed) or a date.
+pub fn resolve_day(
+    word: &str,
+    time: NaiveTime,
+    now: NaiveDateTime,
+) -> Result<NaiveDate, ParseError> {
     let today = now.date();
     let lower = word.to_lowercase();
     match lower.as_str() {

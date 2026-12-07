@@ -27,17 +27,31 @@
 //!
 //! # standup                      # standup
 //! ```
+//!
+//! `every` can also repeat it every other week (`every: other tue`) or every
+//! few weeks (`every: 3 weeks tue`). That needs `from`, the first day it
+//! falls on, as the weeks are counted from that one. `from` on its own is
+//! the first day a weekly meeting can fall on:
+//!
+//! ```text
+//! ---
+//! every: other tue
+//! start: 15:00
+//! from: 08-12-2026
+//! ---
+//! ```
 
 use std::fs;
 use std::path::Path;
 
-use chrono::{NaiveDateTime, TimeDelta, Timelike};
+use chrono::{NaiveDate, NaiveDateTime, TimeDelta, Timelike};
 use thiserror::Error;
 use yaml_serde::{Mapping, Value};
 
 use super::FileError;
 use crate::meeting::{
-    Entry, ParseError, Rule, format, format_duration, parse_clock, parse_duration, parse_weekdays,
+    Entry, ParseError, Rule, format, format_duration, format_every, parse_clock, parse_duration,
+    parse_every,
 };
 
 const FENCE: &str = "---";
@@ -64,6 +78,8 @@ pub enum FormatError {
     BadStart { start: String, want: &'static str },
     #[error(transparent)]
     Parse(#[from] ParseError),
+    #[error("every: {0} needs from: add from: DD-MM-YYYY, a day it falls on")]
+    EveryWithoutFrom(String),
     #[error("no title: add a # heading or a title key")]
     NoTitle,
 
@@ -142,8 +158,27 @@ fn parse_file(data: &str) -> Result<Item, FormatError> {
         start,
         want: "HH:MM, as it recurs",
     })?;
+
+    let (weeks, days) = parse_every(&every)?;
+
+    let from = front
+        .text("from")?
+        .map(|from| {
+            NaiveDate::parse_from_str(&from, format::DATE).map_err(|_| FormatError::BadValue {
+                key: "from",
+                want: "a date, DD-MM-YYYY",
+            })
+        })
+        .transpose()?;
+
+    if weeks > 1 && from.is_none() {
+        return Err(FormatError::EveryWithoutFrom(every));
+    }
+
     Ok(Item::Recurring(Rule {
-        days: parse_weekdays(&every)?,
+        days,
+        weeks,
+        from,
         time,
         duration,
         title,
@@ -282,9 +317,14 @@ pub(super) fn format_rule(r: &Rule) -> Result<String, FormatError> {
 
     let mut keys = format!(
         "every: {}\nstart: {}\n",
-        want.days,
+        format_every(want.weeks, want.days),
         want.time.format("%H:%M")
     );
+
+    if let Some(from) = want.from {
+        keys += &format!("from: {}\n", from.format(format::DATE));
+    }
+
     keys += &common_keys(want.duration, want.link.as_deref(), &want.attendees)?;
 
     let content = file(&keys, &want.title);
@@ -461,11 +501,63 @@ mod tests {
             ("sync", &["ana".to_string()][..])
         );
 
+        assert_eq!((rule.weeks, rule.from), (1, None));
+
         let day = parse_file("---\nstart: 08-12-2026 10:00\nseries: standup.md\n---\n# standup\n")
             .unwrap();
         let Item::OneOff(entry) = day else {
             panic!("{day:?}");
         };
         assert_eq!(entry.series.as_deref(), Some("standup.md"));
+    }
+
+    #[test]
+    fn every_few_weeks_round_trips() {
+        let rule = Rule {
+            weeks: 2,
+            from: NaiveDate::from_ymd_opt(2026, 12, 8),
+            ..crate::meeting::parse_rule("tue 15:00 30m 1:1").unwrap()
+        };
+        let content = format_rule(&rule).unwrap();
+        assert_eq!(
+            content,
+            "---\nevery: other tue\nstart: 15:00\nfrom: 08-12-2026\nduration: 30m\n---\n\n# 1:1\n\n"
+        );
+        assert_eq!(parse_file(&content).unwrap(), Item::Recurring(rule.clone()));
+
+        // A start day alone, every week.
+        let from_only = Rule {
+            weeks: 1,
+            ..rule.clone()
+        };
+        assert!(
+            format_rule(&from_only)
+                .unwrap()
+                .starts_with("---\nevery: tue\nstart: 15:00\nfrom: 08-12-2026\n")
+        );
+
+        // Every few weeks.
+        let three = Rule {
+            weeks: 3,
+            ..rule.clone()
+        };
+        let content = format_rule(&three).unwrap();
+        assert!(
+            content.starts_with("---\nevery: 3 weeks tue\n"),
+            "{content}"
+        );
+        assert_eq!(parse_file(&content).unwrap(), Item::Recurring(three));
+
+        // Weeks with nothing to count from can't be written or read.
+        let no_from = Rule { from: None, ..rule };
+        assert!(format_rule(&no_from).is_err());
+        for bad in [
+            "---\nevery: other tue\nstart: 15:00\n---\n# x\n",
+            "---\nevery: 0 weeks tue\nstart: 15:00\nfrom: 08-12-2026\n---\n# x\n",
+            "---\nevery: other\nstart: 15:00\nfrom: 08-12-2026\n---\n# x\n",
+            "---\nevery: tue\nstart: 15:00\nfrom: 2026-12-08\n---\n# x\n",
+        ] {
+            assert!(parse_file(bad).is_err(), "{bad:?}");
+        }
     }
 }

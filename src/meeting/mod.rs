@@ -11,8 +11,8 @@ mod line;
 mod schedule;
 mod weekdays;
 
-pub use add::parse_add;
+pub use add::{parse_add, resolve_day};
 pub use entry::{Entry, Rule};
 pub use line::{ParseError, format_duration, parse_clock, parse_duration, parse_rule};
 pub use schedule::Schedule;
-pub use weekdays::{Weekdays, parse_weekdays};
+pub use weekdays::{Weekdays, format_every, parse_every};
