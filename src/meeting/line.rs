@@ -1,9 +1,10 @@
 //! A recurring rule as one line, the way `meet add --every` takes it:
 //!
 //! ```text
-//! <days> <HH:MM> [duration] <title words> [link] [@attendee ...]
+//! [other | <N> weeks] <days> <HH:MM> [duration] <title words> [link] [@attendee ...]
 //! ```
 //!
+//! `other` repeats it every other week and `<N> weeks` every N weeks.
 //! The optional duration goes straight after the time (45m, 1h, 1h30m). A word
 //! starting with http:// or https:// is the link and a word starting with @
 //! is an attendee; every other word is part of the title.
@@ -11,7 +12,8 @@
 use chrono::{NaiveTime, TimeDelta};
 use thiserror::Error;
 
-use super::{Rule, parse_weekdays};
+use super::Rule;
+use super::weekdays::parse_every_words;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ParseError {
@@ -29,6 +31,8 @@ pub enum ParseError {
     BadTime(String),
     #[error("bad duration {0:?}: want e.g. 45m, 1h or 1h30m")]
     BadDuration(String),
+    #[error("bad repeat {0:?}: want days, other <days> or <N> weeks <days>, e.g. other tue")]
+    BadEvery(String),
     #[error("missing title")]
     MissingTitle,
     #[error("more than one link")]
@@ -42,12 +46,22 @@ pub fn parse_rule(line: &str) -> Result<Rule, ParseError> {
         return Err(ParseError::RuleShape);
     }
 
-    let days = parse_weekdays(fields[0])?;
-    let time = parse_clock(fields[1])?;
-    let tail = parse_tail(&fields[2..])?;
+    let (weeks, days, used) = parse_every_words(&fields)?;
+    let [clock, rest @ ..] = &fields[used..] else {
+        return Err(ParseError::RuleShape);
+    };
+
+    if rest.is_empty() {
+        return Err(ParseError::RuleShape);
+    }
+
+    let time = parse_clock(clock)?;
+    let tail = parse_tail(rest)?;
 
     Ok(Rule {
         days,
+        weeks,
+        from: None,
         time,
         duration: tail.duration,
         title: tail.title,
@@ -188,6 +202,29 @@ mod tests {
             "mon 24:00 x",                     // bad hour
             "mon 15:7 x",                      // bad minute
             "mon 15:00 x https://a https://b", // two links
+        ] {
+            assert!(parse_rule(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn parses_every_few_weeks() {
+        let r = parse_rule("other tue 15:00 30m 1:1 with manager").unwrap();
+        assert_eq!((r.weeks, r.days.to_string().as_str()), (2, "tue"));
+        assert_eq!(r.title, "1:1 with manager");
+
+        let r = parse_rule("3 weeks mon,thu 9:00 planning").unwrap();
+        assert_eq!((r.weeks, r.days.to_string().as_str()), (3, "mon,thu"));
+        assert_eq!(r.title, "planning");
+
+        let r = parse_rule("tue 15:00 other things").unwrap();
+        assert_eq!((r.weeks, r.title.as_str()), (1, "other things"));
+
+        for bad in [
+            "other tue 15:00",
+            "2 weeks tue 15:00",
+            "other 15:00 x",
+            "0 weeks tue 15:00 x",
         ] {
             assert!(parse_rule(bad).is_err(), "{bad:?}");
         }

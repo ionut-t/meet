@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
+use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
 
 use super::Weekdays;
 
@@ -50,10 +50,16 @@ impl Entry {
     }
 }
 
-/// A recurring entry: the same clock time on a set of weekdays.
+/// A recurring entry: the same clock time on a set of weekdays, every week
+/// or every few weeks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rule {
     pub days: Weekdays,
+    /// Every how many weeks it repeats: 1 for every week, 2 for every other.
+    pub weeks: u32,
+    /// The first day it can fall on. With `weeks` above 1, the weeks are
+    /// counted from the one this day is in, so it is on that week.
+    pub from: Option<NaiveDate>,
     pub time: NaiveTime,
     pub duration: TimeDelta,
     pub title: String,
@@ -65,6 +71,34 @@ pub struct Rule {
 }
 
 impl Rule {
+    /// Whether the rule falls on `date`. Weeks start on Monday.
+    pub fn occurs_on(&self, date: NaiveDate) -> bool {
+        if !self.days.has(date.weekday()) {
+            return false;
+        }
+
+        let Some(from) = self.from else {
+            return true;
+        };
+
+        if date < from {
+            return false;
+        }
+
+        let weeks = (monday(date) - monday(from)) / 7;
+        weeks % i64::from(self.weeks.max(1)) == 0
+    }
+
+    /// The first day on or after `now`'s whose occurrence hasn't started by
+    /// `now`, ignoring `weeks` and `from`: where a new rule's count starts.
+    /// `None` when the rule has no days.
+    pub fn first_day_after(&self, now: NaiveDateTime) -> Option<NaiveDate> {
+        now.date()
+            .iter_days()
+            .take(8)
+            .find(|d| self.days.has(d.weekday()) && d.and_time(self.time) > now)
+    }
+
     /// The rule's entry on `date`.
     pub(super) fn on(&self, date: NaiveDate) -> Entry {
         Entry {
@@ -77,4 +111,9 @@ impl Rule {
             series: self.id.clone(),
         }
     }
+}
+
+/// The Monday of `date`'s week, as a day number.
+fn monday(date: NaiveDate) -> i64 {
+    i64::from(date.num_days_from_ce()) - i64::from(date.weekday().num_days_from_monday())
 }

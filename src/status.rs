@@ -198,6 +198,8 @@ mod tests {
         let s = Schedule {
             rules: vec![Rule {
                 days: Weekdays::ALL,
+                weeks: 1,
+                from: None,
                 time: NaiveTime::from_hms_opt(10, 0, 0).unwrap(),
                 duration: TimeDelta::minutes(15),
                 title: "standup".into(),

@@ -138,6 +138,49 @@ pub fn parse_weekdays(spec: &str) -> Result<Weekdays, ParseError> {
     Ok(days)
 }
 
+/// Reads a whole `every` spec, as in a recurring meeting's file: a day spec
+/// (`tue`), every other week (`other tue`) or every few weeks
+/// (`3 weeks mon,thu`). Returns how many weeks apart it repeats, and on
+/// which days.
+pub fn parse_every(spec: &str) -> Result<(u32, Weekdays), ParseError> {
+    let words: Vec<&str> = spec.split_whitespace().collect();
+    match parse_every_words(&words)? {
+        (weeks, days, used) if used == words.len() => Ok((weeks, days)),
+        _ => Err(ParseError::BadEvery(spec.to_string())),
+    }
+}
+
+/// Reads an `every` spec from the start of `words`, as [`parse_every`]
+/// does, and says how many words it took.
+pub(super) fn parse_every_words(words: &[&str]) -> Result<(u32, Weekdays, usize), ParseError> {
+    let bad = || ParseError::BadEvery(words[..words.len().min(3)].join(" "));
+    match words {
+        [other, days, ..] if other.eq_ignore_ascii_case("other") => {
+            Ok((2, parse_weekdays(days)?, 2))
+        }
+        [n, unit, days, ..] if ["week", "weeks"].contains(&unit.to_lowercase().as_str()) => {
+            let digits = !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+            let weeks = n
+                .parse()
+                .ok()
+                .filter(|&w| digits && w > 0)
+                .ok_or_else(bad)?;
+            Ok((weeks, parse_weekdays(days)?, 3))
+        }
+        [days, ..] => Ok((1, parse_weekdays(days)?, 1)),
+        [] => Err(bad()),
+    }
+}
+
+/// Writes what [`parse_every`] reads: `tue`, `other tue`, `3 weeks tue`.
+pub fn format_every(weeks: u32, days: Weekdays) -> String {
+    match weeks {
+        1 => days.to_string(),
+        2 => format!("other {days}"),
+        n => format!("{n} weeks {days}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,6 +224,37 @@ mod tests {
         for bits in 1..=0b111_1111 {
             let days = Weekdays(bits);
             assert_eq!(parse_weekdays(&days.to_string()), Ok(days), "{days}");
+        }
+    }
+
+    #[test]
+    fn reads_and_writes_every() {
+        let tue = parse_weekdays("tue").unwrap();
+        for (spec, weeks, written) in [
+            ("tue", 1, "tue"),
+            ("other tue", 2, "other tue"),
+            ("Other  tue", 2, "other tue"),
+            ("2 weeks tue", 2, "other tue"),
+            ("3 weeks tue", 3, "3 weeks tue"),
+            ("1 week tue", 1, "tue"),
+        ] {
+            assert_eq!(parse_every(spec), Ok((weeks, tue)), "{spec}");
+            assert_eq!(format_every(weeks, tue), written, "{spec}");
+        }
+        for bad in [
+            "",
+            "other",
+            "2 weeks",
+            "0 weeks tue",
+            "-2 weeks tue",
+            "+2 weeks tue",
+            "x weeks tue",
+            "99999999999 weeks tue",
+            "2 days tue",
+            "tue other",
+            "other tue thu",
+        ] {
+            assert!(parse_every(bad).is_err(), "{bad:?}");
         }
     }
 

@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use chrono::{Datelike, Days, NaiveDate, NaiveDateTime, NaiveTime};
+use chrono::{Days, NaiveDate, NaiveDateTime, NaiveTime};
 
 use super::{Entry, Rule};
 
@@ -41,7 +41,7 @@ impl Schedule {
             .unwrap_or(from.date());
 
         while day.and_time(NaiveTime::MIN) < to {
-            for rule in self.rules.iter().filter(|r| r.days.has(day.weekday())) {
+            for rule in self.rules.iter().filter(|r| r.occurs_on(day)) {
                 let e = rule.on(day);
                 let replaced = e
                     .series
@@ -65,7 +65,7 @@ impl Schedule {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{NaiveDate, TimeDelta};
+    use chrono::{Datelike, NaiveDate, TimeDelta};
 
     use super::*;
     use crate::meeting::{Rule, parse_rule};
@@ -117,6 +117,34 @@ mod tests {
             ..Default::default()
         };
         assert!(deadline.between(at(8, 9, 1), at(9, 0, 0)).is_empty());
+    }
+
+    #[test]
+    fn every_other_week_skips_the_off_weeks() {
+        // Tuesdays and Thursdays every other week, counted from Thursday the
+        // 10th: on that Thursday (not the Tuesday before it), off the week of
+        // the 14th, on again the week of the 21st.
+        let s = Schedule {
+            rules: vec![Rule {
+                weeks: 2,
+                from: Some(NaiveDate::from_ymd_opt(2026, 12, 10).unwrap()),
+                ..parse_rule("tue,thu 15:00 30m 1:1").unwrap()
+            }],
+            ..Default::default()
+        };
+        let days: Vec<u32> = s
+            .between(at(1, 0, 0), at(31, 0, 0))
+            .iter()
+            .map(|e| e.start.day())
+            .collect();
+        assert_eq!(days, [10, 22, 24]);
+
+        // Without from, every week.
+        let weekly = Schedule {
+            rules: vec![parse_rule("tue 15:00 1:1").unwrap()],
+            ..Default::default()
+        };
+        assert_eq!(weekly.between(at(1, 0, 0), at(31, 0, 0)).len(), 5);
     }
 
     #[test]
